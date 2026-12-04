@@ -78,17 +78,21 @@
     if (T.indexOf('terreno') >= 0) cross(158, 293, 164, 299);
     txt(d.note, 33, 285.4, 178, 7.5);
 
-    var geoFont = F, geoSize = 7, geoText = clean(geoFont, d.geo || ''), lines = wrap(geoFont, geoText, geoSize, 190);
+    /* geolocalizzazione: se non entra in 3 righe va nell'Allegato A (parte integrante del contratto) */
+    var geoFont = F, geoSize = 6.5, geoText = clean(geoFont, d.geo || ''), lines = wrap(geoFont, geoText, geoSize, 190);
     if (lines.length > 3) { geoSize = 6; lines = wrap(geoFont, geoText, geoSize, 190); }
-    lines.slice(0, 3).forEach(function (l, i) { page.drawText(l, { x: 21, y: 267.8 - i * 6.25, size: geoSize, font: geoFont, color: ink }); });
+    var allegato = lines.length > 3;
+    if (allegato) {
+      // ogni riga appena sopra la propria riga puntinata del modulo (righe ogni 6,25 pt)
+      page.drawText('Vedi Allegato A "Comuni di interesse",', { x: 21, y: 264.4, size: 6.5, font: FB, color: ink });
+      page.drawText('parte integrante e sostanziale del presente contratto.', { x: 21, y: 258.15, size: 6.5, font: FB, color: ink });
+    } else {
+      lines.forEach(function (l, i) { page.drawText(l, { x: 21, y: 264.4 - i * 6.25, size: geoSize, font: geoFont, color: ink }); });
+    }
 
     txt(d.budget, 80, 229.4, 116, 8); txt(d.liquidita, 48, 220.6, 148, 8);
-    /* il modello non ha le caselle SI/NO: le disegniamo noi, cosi' la croce e' chiara */
-    function box(x0, y0, x1, y1) { page.drawRectangle({ x: x0, y: y0, width: x1 - x0, height: y1 - y0, borderColor: ink, borderWidth: 0.7 }); }
-    txt('SI', 171.5, 197, 8, 7, FB); box(179.5, 195.5, 186.5, 202.5);
-    txt('NO', 189.5, 197, 9, 7, FB); box(200, 195.5, 207, 202.5);
-    if (d.mutuo === 'si') cross(179.5, 195.5, 186.5, 202.5);
-    if (d.mutuo === 'no') cross(200, 195.5, 207, 202.5);
+    if (d.mutuo === 'si') cross(172, 195, 180, 203);
+    if (d.mutuo === 'no') cross(186, 194, 195, 203);
     txt(d.importo, 44, 167.3, 50, 6.4, FB);
     txt((d.luogo || '') + (d.data ? ', ' + d.data : ''), 55, 138.6, 154, 8);
 
@@ -108,7 +112,59 @@
     }
     if (opts.sigConsulente) await img(opts.sigConsulente, 166, 92.8, 44, 26, true);
 
-    /* pagina 2: certificato di firma */
+    /* Allegato A: elenco dei comuni di interesse (una o piu' pagine A4), firmato come il contratto */
+    var pagineAllegato = 0, vociAllegato = 0;
+    if (allegato) {
+      var voci = String(d.geo || '').split(/[;\n]+|,(?![^(]*\))/).map(function (s) { return clean(F, s.trim()); }).filter(Boolean);
+      vociAllegato = voci.length;
+      var AW = 595.28, AH = 841.89, blu = L.rgb(0.12, 0.2, 0.45), grigio = L.rgb(0.25, 0.25, 0.25);
+      var colonne = 3, colW = (AW - 100) / colonne, riga = 13, i = 0, ap, ay;
+      var nuovaPagina = function () {
+        ap = pdf.addPage([AW, AH]); pagineAllegato++; page = ap; ay = 790;
+        ap.drawText('Allegato A - Comuni di interesse', { x: 50, y: ay, size: 16, font: FB, color: blu }); ay -= 18;
+        ap.drawText(clean(F, 'Contratto di consulenza commerciale AGL Aste Immobiliari - Correale Consulting' + (pagineAllegato > 1 ? ' (segue, pagina ' + pagineAllegato + ')' : '')), { x: 50, y: ay, size: 9.5, font: F, color: grigio }); ay -= 22;
+        if (pagineAllegato === 1) {
+          var intro = 'Il presente allegato costituisce parte integrante e sostanziale del contratto di consulenza commerciale sottoscritto il ' + (d.data || '') + ' tra Correale Consulting (P.IVA 04085810796) e il Cliente ' + (d.nome || '') + (d.cf ? ' (C.F. ' + d.cf + ')' : '') + '. Contiene l\'elenco completo dei comuni indicati dal Cliente alla voce "Geolocalizzazione desiderata" del contratto (' + voci.length + ' voci).';
+          wrap(F, clean(F, intro), 9.5, AW - 100).forEach(function (l) { ap.drawText(l, { x: 50, y: ay, size: 9.5, font: F, color: L.rgb(0.1, 0.1, 0.1) }); ay -= 13; });
+          ay -= 10;
+        }
+        ap.drawLine({ start: { x: 50, y: ay + 6 }, end: { x: AW - 50, y: ay + 6 }, thickness: 0.6, color: L.rgb(0.75, 0.78, 0.85) }); ay -= 8;
+      };
+      nuovaPagina();
+      var spazioFirme = 120;
+      var sigla = async function () { // pagine intermedie: sigla del Cliente in fondo
+        ap.drawText('Sigla del Cliente', { x: AW - 200, y: 40, size: 8, font: FB, color: grigio });
+        if (opts.sig) await img(opts.sig, AW - 120, 30, 70, 24, true);
+      };
+      while (i < voci.length) {
+        var restanti = voci.length - i;
+        var conFirme = Math.floor((ay - 60 - spazioFirme) / riga), piena = Math.floor((ay - 70) / riga);
+        var ultima = conFirme > 0 && restanti <= conFirme * colonne;
+        var perCol = ultima ? Math.ceil(restanti / colonne) : piena;
+        if (perCol < 1) { await sigla(); nuovaPagina(); continue; }
+        for (var c = 0; c < colonne && i < voci.length; c++) {
+          for (var r = 0; r < perCol && i < voci.length; r++, i++) {
+            var s = (i + 1) + '. ' + voci[i], sz = fit(F, s, 8.5, colW - 8);
+            ap.drawText(s, { x: 50 + c * colW, y: ay - r * riga, size: sz, font: F, color: ink });
+          }
+        }
+        ay -= perCol * riga + 10;
+        if (i < voci.length) { await sigla(); nuovaPagina(); }
+      }
+      /* firme in fondo all'ultima pagina dell'allegato (se non c'e' spazio, su una pagina in piu') */
+      if (ay < spazioFirme + 60) { await sigla(); nuovaPagina(); }
+      var fy = Math.min(ay - 20, 200);
+      ap.drawText(clean(F, (d.luogo || 'Catanzaro') + ', ' + (d.data || '')), { x: 50, y: fy, size: 9.5, font: F, color: L.rgb(0.1, 0.1, 0.1) });
+      ap.drawText('Il Cliente', { x: 50, y: fy - 28, size: 9, font: FB, color: grigio });
+      ap.drawText('Il Consulente - Correale Consulting', { x: 330, y: fy - 28, size: 9, font: FB, color: grigio });
+      ap.drawLine({ start: { x: 50, y: fy - 78 }, end: { x: 250, y: fy - 78 }, thickness: 0.6, color: grigio });
+      ap.drawLine({ start: { x: 330, y: fy - 78 }, end: { x: 545, y: fy - 78 }, thickness: 0.6, color: grigio });
+      if (opts.sig) await img(opts.sig, 60, fy - 76, 170, 42, true);
+      if (opts.sigConsulente) await img(opts.sigConsulente, 380, fy - 76, 110, 42, true);
+      if (opts.stamp) await img(opts.stamp, 455, fy - 80, 90, 42);
+    }
+
+    /* pagina finale: certificato di firma */
     var p2 = pdf.addPage([595.28, 841.89]);
     var y = 790, x = 50;
     function t2(s, size, font, color) { p2.drawText(clean(font || F, s), { x: x, y: y, size: size || 10, font: font || F, color: color || L.rgb(0.1, 0.1, 0.1) }); y -= (size || 10) + 7; }
@@ -118,12 +174,13 @@
       ['Firmatario (Cliente)', d.nome], ['Codice fiscale', d.cf], ['Email', d.email], ['Cellulare', d.cell],
       ['Data e ora della firma', au.ts || ''], ['Indirizzo IP', au.ip || 'non disponibile'],
       ['Metodo di firma', au.metodo || ''], ['Dispositivo / browser', au.ua || ''],
-      ['Corrispettivo', (d.importo ? 'Euro ' + d.importo + (d.importo === '0,00' ? '' : ' + IVA') : '')],
+      ['Corrispettivo', (d.importo ? 'Euro ' + d.importo + ' + IVA' : '')],
       ['Consenso marketing', C.marketing === 'si' ? 'presto il consenso' : 'non presto il consenso'],
       ['Cessione dati ai Partner', C.partner === 'si' ? 'presto il consenso' : 'non presto il consenso'],
       ['Marketing di terzi', C.terzi === 'si' ? 'presto il consenso' : 'non presto il consenso'],
       ['Clausole artt. 1341-1342 c.c.', d.clausole ? 'approvate espressamente (3.2, 6.1, 10.3)' : 'non approvate']
     ];
+    if (allegato) rows.push(['Allegati firmati', 'Allegato A - Comuni di interesse (' + vociAllegato + ' voci, ' + pagineAllegato + (pagineAllegato === 1 ? ' pagina' : ' pagine') + '), parte integrante del contratto']);
     rows.forEach(function (r) {
       p2.drawText(clean(FB, r[0]), { x: x, y: y, size: 9, font: FB, color: L.rgb(0.2, 0.2, 0.2) });
       var v = clean(F, r[1]), lns = wrap(F, v, 9, 340);
@@ -136,7 +193,6 @@
     y -= 10;
     var note = 'Il Cliente ha letto il contratto e l\'informativa privacy, ha inserito personalmente i propri dati e ha apposto la firma elettronica con le modalità indicate sopra, dichiarando di firmare il contratto. La firma è una firma elettronica semplice ai sensi del Regolamento (UE) 910/2014 (eIDAS). Una copia del documento firmato è conservata da Correale Consulting, P.IVA 04085810796, 88100 Catanzaro.';
     wrap(F, clean(F, note), 8.5, 495).forEach(function (l) { t2(l, 8.5, F, L.rgb(0.25, 0.25, 0.25)); });
-    if (d.importo !== '0,00') { y -= 8; t2('Precisazione sul corrispettivo:', 9, FB); var nota2 = d.acconto ? ('Il corrispettivo indicato è l\'importo totale dovuto dal Cliente (Euro 399,00 IVA inclusa). Alla sottoscrizione è dovuto un acconto di Euro ' + d.acconto + ',00 IVA inclusa; il saldo di Euro ' + (399 - d.acconto) + ',00 IVA inclusa è dovuto dopo la consegna della Scheda di Fattibilità. L\'indicazione dell\'importo in questo documento non attesta l\'avvenuto pagamento integrale.') : 'Il corrispettivo indicato è l\'importo totale dovuto dal Cliente e può essere corrisposto in più momenti (ad esempio, acconto alla sottoscrizione e saldo dopo la consegna della Scheda di Fattibilità). L\'indicazione dell\'importo in questo documento non attesta l\'avvenuto pagamento: l\'eventuale saldo non ancora versato resta dovuto alle scadenze concordate.'; wrap(F, clean(F, nota2), 8.5, 495).forEach(function (l) { t2(l, 8.5, F, L.rgb(0.25, 0.25, 0.25)); }); }
     return pdf.save();
   }
 
